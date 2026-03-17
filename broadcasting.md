@@ -687,22 +687,18 @@ public function broadcastWith(): array
 <a name="broadcast-queue"></a>
 ### Broadcast Queue
 
-By default, each broadcast event is placed on the default queue for the default queue connection specified in your `queue.php` configuration file. You may customize the queue connection and name used by the broadcaster by defining `connection` and `queue` properties on your event class:
+By default, each broadcast event is placed on the default queue for the default queue connection specified in your `queue.php` configuration file. You may customize the queue connection and name used by the broadcaster by using the `Connection` and `Queue` attributes on your event class:
 
 ```php
-/**
- * The name of the queue connection to use when broadcasting the event.
- *
- * @var string
- */
-public $connection = 'redis';
+use Illuminate\Queue\Attributes\Connection;
+use Illuminate\Queue\Attributes\Queue;
 
-/**
- * The name of the queue on which to place the broadcasting job.
- *
- * @var string
- */
-public $queue = 'default';
+#[Connection('redis')]
+#[Queue('default')]
+class ServerCreated implements ShouldBroadcast
+{
+    // ...
+}
 ```
 
 Alternatively, you may customize the queue name by defining a `broadcastQueue` method on your event:
@@ -1282,6 +1278,45 @@ useEchoPresence("posts", "PostPublished", (e) => {
 });
 </script>
 ```
+
+<a name="react-vue-connection-status"></a>
+#### Connection Status
+
+You may retrieve the current WebSocket connection status using the `useConnectionStatus` hook, which provides reactive status that automatically updates when the connection state changes:
+
+```js tab=React
+import { useConnectionStatus } from "@laravel/echo-react";
+
+function ConnectionIndicator() {
+    const status = useConnectionStatus();
+
+    return <div>Connection: {status}</div>;
+}
+```
+
+```vue tab=Vue
+<script setup lang="ts">
+import { useConnectionStatus } from "@laravel/echo-vue";
+
+const status = useConnectionStatus();
+</script>
+
+<template>
+    <div>Connection: {{ status }}</div>
+</template>
+```
+
+The possible status values are:
+
+<div class="content-list" markdown="1">
+
+- `connected` - Successfully connected to the WebSocket server.
+- `connecting` - Initial connection attempt in progress.
+- `reconnecting` - Attempting to reconnect after a disconnection.
+- `disconnected` - Not connected and not attempting to reconnect.
+- `failed` - Connection failed and won't retry.
+
+</div>
 
 <a name="presence-channels"></a>
 ## Presence Channels

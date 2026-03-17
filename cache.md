@@ -7,6 +7,7 @@
     - [Obtaining a Cache Instance](#obtaining-a-cache-instance)
     - [Retrieving Items From the Cache](#retrieving-items-from-the-cache)
     - [Storing Items in the Cache](#storing-items-in-the-cache)
+    - [Extending Item Lifetime](#extending-item-lifetime)
     - [Removing Items From the Cache](#removing-items-from-the-cache)
     - [Cache Memoization](#cache-memoization)
     - [The Cache Helper](#the-cache-helper)
@@ -14,6 +15,7 @@
 - [Atomic Locks](#atomic-locks)
     - [Managing Locks](#managing-locks)
     - [Managing Locks Across Processes](#managing-locks-across-processes)
+    - [Concurrency Limiting](#concurrency-limiting)
 - [Cache Failover](#cache-failover)
 - [Adding Custom Cache Drivers](#adding-custom-cache-drivers)
     - [Writing the Driver](#writing-the-driver)
@@ -290,6 +292,21 @@ The `add` method will only add the item to the cache if it does not already exis
 Cache::add('key', 'value', $seconds);
 ```
 
+<a name="extending-item-lifetime"></a>
+### Extending Item Lifetime
+
+The `touch` method allows you to extend the lifetime (TTL) of an existing cache item. The `touch` method will return `true` if the cache item exists and its expiration time was successfully extended. If the item does not exist in the cache, the method will return `false`:
+
+```php
+Cache::touch('key', 3600);
+```
+
+You may provide a `DateTimeInterface`, `DateInterval`, or `Carbon` instance to specify an exact expiration time:
+
+```php
+Cache::touch('key', now()->addHours(2));
+```
+
 <a name="storing-items-forever"></a>
 #### Storing Items Forever
 
@@ -323,6 +340,12 @@ You may clear the entire cache using the `flush` method:
 
 ```php
 Cache::flush();
+```
+
+You may clear all atomic locks in the cache using the `flushLocks` method:
+
+```php
+Cache::flushLocks();
 ```
 
 > [!WARNING]
@@ -530,6 +553,75 @@ If you would like to release a lock without respecting its current owner, you ma
 Cache::lock('processing')->forceRelease();
 ```
 
+<a name="concurrency-limiting"></a>
+### Concurrency Limiting
+
+Laravel's atomic lock functionality also provides a few ways to limit concurrent execution of closures. Use `withoutOverlapping` when you want to allow only one running instance across your infrastructure:
+
+```php
+Cache::withoutOverlapping('foo', function () {
+    // Lock acquired after waiting a maximum of 10 seconds...
+});
+```
+
+By default, the lock is held until the closure finishes executing, and the method waits up to 10 seconds to acquire the lock. You may customize these values using additional arguments:
+
+```php
+Cache::withoutOverlapping('foo', function () {
+    // Lock acquired for 120 seconds after waiting a maximum of 5 seconds...
+}, lockFor: 120, waitFor: 5);
+```
+
+If the lock cannot be acquired within the specified wait time, an `Illuminate\Contracts\Cache\LockTimeoutException` will be thrown.
+
+If you want controlled parallelism, use the `funnel` method to set a maximum number of concurrent executions. The `funnel` method works with any cache driver that supports locks:
+
+```php
+Cache::funnel('foo')
+    ->limit(3)
+    ->releaseAfter(60)
+    ->block(10)
+    ->then(function () {
+        // Concurrency lock acquired...
+    }, function () {
+        // Could not acquire concurrency lock...
+    });
+```
+
+The `funnel` key identifies the resource being limited. The `limit` method defines the maximum concurrent executions. The `releaseAfter` method sets a safety timeout in seconds before an acquired slot is automatically released. The `block` method sets how many seconds to wait for an available slot.
+
+If you prefer to handle the timeout via exceptions instead of providing a failure closure, you may omit the second closure. An `Illuminate\Cache\Limiters\LimiterTimeoutException` will be thrown if the lock cannot be acquired within the specified wait time:
+
+```php
+use Illuminate\Cache\Limiters\LimiterTimeoutException;
+
+try {
+    Cache::funnel('foo')
+        ->limit(3)
+        ->releaseAfter(60)
+        ->block(10)
+        ->then(function () {
+            // Concurrency lock acquired...
+        });
+} catch (LimiterTimeoutException $e) {
+    // Unable to acquire concurrency lock...
+}
+```
+
+If you would like to use a specific cache store for the concurrency limiter, you may invoke the `funnel` method on the desired store:
+
+```php
+Cache::store('redis')->funnel('foo')
+    ->limit(3)
+    ->block(10)
+    ->then(function () {
+        // Concurrency lock acquired using the "redis" store...
+    });
+```
+
+> [!NOTE]
+> The `funnel` method requires the cache store to implement the `Illuminate\Contracts\Cache\LockProvider` interface. If you attempt to use `funnel` with a cache store that does not support locks, a `BadMethodCallException` will be thrown.
+
 <a name="cache-failover"></a>
 ## Cache Failover
 
@@ -646,21 +738,25 @@ To execute code on every cache operation, you may listen for various [events](/d
 
 <div class="overflow-auto">
 
-| Event Name                                   |
-|----------------------------------------------|
-| `Illuminate\Cache\Events\CacheFlushed`       |
-| `Illuminate\Cache\Events\CacheFlushing`      |
-| `Illuminate\Cache\Events\CacheHit`           |
-| `Illuminate\Cache\Events\CacheMissed`        |
-| `Illuminate\Cache\Events\ForgettingKey`      |
-| `Illuminate\Cache\Events\KeyForgetFailed`    |
-| `Illuminate\Cache\Events\KeyForgotten`       |
-| `Illuminate\Cache\Events\KeyWriteFailed`     |
-| `Illuminate\Cache\Events\KeyWritten`         |
-| `Illuminate\Cache\Events\RetrievingKey`      |
-| `Illuminate\Cache\Events\RetrievingManyKeys` |
-| `Illuminate\Cache\Events\WritingKey`         |
-| `Illuminate\Cache\Events\WritingManyKeys`    |
+| Event Name                                      |
+|-------------------------------------------------|
+| `Illuminate\Cache\Events\CacheFlushed`          |
+| `Illuminate\Cache\Events\CacheFlushing`         |
+| `Illuminate\Cache\Events\CacheFlushFailed`      |
+| `Illuminate\Cache\Events\CacheLocksFlushed`     |
+| `Illuminate\Cache\Events\CacheLocksFlushing`    |
+| `Illuminate\Cache\Events\CacheLocksFlushFailed` |
+| `Illuminate\Cache\Events\CacheHit`              |
+| `Illuminate\Cache\Events\CacheMissed`           |
+| `Illuminate\Cache\Events\ForgettingKey`         |
+| `Illuminate\Cache\Events\KeyForgetFailed`       |
+| `Illuminate\Cache\Events\KeyForgotten`          |
+| `Illuminate\Cache\Events\KeyWriteFailed`        |
+| `Illuminate\Cache\Events\KeyWritten`            |
+| `Illuminate\Cache\Events\RetrievingKey`         |
+| `Illuminate\Cache\Events\RetrievingManyKeys`    |
+| `Illuminate\Cache\Events\WritingKey`            |
+| `Illuminate\Cache\Events\WritingManyKeys`       |
 
 </div>
 
